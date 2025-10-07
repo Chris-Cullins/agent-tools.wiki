@@ -1,289 +1,307 @@
-# DSL Query System
+# DSL & Query System
 
 ## Overview
 
-The DSL Query System provides a structure-aware code search capability across multiple programming languages. It allows developers to search for specific code patterns using a domain-specific language (DSL) that translates high-level queries into Tree-sitter queries. The system supports searching for function calls, imports, and definitions using regex patterns, making it significantly more precise than text-based search tools.
+The DSL & Query System provides structure-aware code search capabilities across multiple programming languages. It enables developers to query codebases using a domain-specific language (DSL) that expresses semantic patterns like function calls, imports, and definitions. The system translates these high-level queries into Tree-sitter queries, executes them against parsed syntax trees, and returns structured results with context.
 
-**Supported Languages**: JavaScript, TypeScript, Python, C#
-
-**Core Capabilities**:
-- Structure-aware pattern matching (calls, imports, definitions)
-- Regex-based filtering on specific code elements
-- Multi-language support through adapter pattern
-- Parallel file processing for performance
-- Context-aware excerpt extraction
+**Core Responsibilities:**
+- Parse DSL query syntax into abstract syntax trees
+- Translate DSL expressions into language-specific Tree-sitter queries
+- Process source files using language adapters
+- Filter and rank results based on predicate matching
+- Generate structured output with code excerpts and metadata
 
 ## Key Components
 
-### DSL Parser (`dsl.rs`)
+### `dsl.rs` - Query Language Parser
 
-Defines the query language and parsing logic. The DSL supports three primary search kinds:
+Defines the DSL types and parsing logic. Supports queries like `call(callee=/^axios\.(get|post)$/)` or `import(module=/^requests$/)`.
 
-- **`Kind`**: Enum representing search types (`Call`, `Import`, `Def`)
-- **`Pred`**: Predicates for filtering matches (`Callee`, `Name`, `Module`, `Prop`, `Arg`)
-- **`Expr`**: Query expression tree (currently supports `Node` with plans for combinators)
+**Key Types:**
+- `Kind`: Query type enum (`Call`, `Import`, `Def`)
+- `Pred`: Predicate enum with regex matchers (`Callee`, `Name`, `Module`, `Prop`, `Arg`)
+- `Expr`: Query expression structure containing kind and predicates
+- `parse_query()`: Main entry point for parsing DSL strings
 
-**Key Function**: `parse_query(input: &str) -> Result<Expr>`
+### `adapter.rs` - Language Abstraction
 
-Parses DSL strings like `call(callee=/^axios\.(get|post)$/)` into structured expressions.
+Defines the `LangAdapter` trait that enables language-specific query compilation and filtering.
 
-### Language Adapter System (`adapter.rs`)
+**Key Types:**
+- `LangAdapter`: Trait for language-specific behavior
+- `CaptureBundle`: HashMap wrapper for Tree-sitter capture results
 
-Defines the `LangAdapter` trait that enables language-specific query compilation:
+### `processor.rs` - File Processing Engine
 
-```rust
-pub trait LangAdapter: Send + Sync {
-    fn name(&self) -> &'static str;
-    fn language(&self) -> tree_sitter::Language;
-    fn compile(&self, expr: &Expr) -> Result<Vec<tree_sitter::Query>>;
-    fn post_capture_filter(&self, _caps: &CaptureBundle) -> bool;
-}
-```
+Orchestrates the query execution pipeline: parsing files, running Tree-sitter queries, applying filters, and generating events.
 
-**`CaptureBundle`**: Container for Tree-sitter capture results, mapping capture names to extracted text.
+**Key Functions:**
+- `process_file()`: Main processing pipeline for a single file
+- `apply_predicates()`: Filters results based on DSL predicates
+- `node_text()`: Extracts source text from Tree-sitter nodes
 
-### File Processor (`processor.rs`)
+### `languages/` - Language Adapters
 
-Orchestrates file parsing and matching:
+Implements `LangAdapter` for supported languages:
+- `javascript.rs`: JavaScript/TypeScript support
+- `python.rs`: Python support
+- `csharp.rs`: C# support
 
-**`process_file(adapter, path, expr, context_lines) -> Result<Vec<Event>>`**
+Each adapter translates DSL queries into language-specific Tree-sitter query patterns.
 
-1. Reads and validates file content (skips binaries)
-2. Parses file using Tree-sitter
-3. Compiles DSL query to Tree-sitter query
-4. Executes query and collects matches
-5. Applies predicate filters
-6. Extracts context and builds result events
+### `main.rs` - CLI Entry Point
 
-### Language Adapters (`languages/`)
-
-Each adapter translates DSL queries into language-specific Tree-sitter queries:
-
-- **`javascript.rs`**: JavaScript/TypeScript adapter
-- **`python.rs`**: Python adapter  
-- **`csharp.rs`**: C# adapter
-
-**`languages/mod.rs`**: Provides language detection via file extension mapping and adapter instantiation.
-
-### CLI Entry Point (`main.rs`)
-
-Command-line interface that:
-1. Parses arguments (directory, language filter, query, context)
-2. Walks directory tree respecting `.gitignore`
-3. Filters files by language
-4. Processes files in parallel using Rayon
-5. Outputs NDJSON events in deterministic order
+Command-line interface that orchestrates file discovery, parallel processing, and output generation.
 
 ## How It Works
 
-### Query Execution Flow
+### Query Processing Pipeline
 
-```
-DSL Query → Parser → Expr Tree
-                       ↓
-          Language Adapter → Tree-sitter Query
-                       ↓
-          File Walker → Parallel Processing
-                       ↓
-          Tree-sitter Parse → Match & Filter
-                       ↓
-          Extract Context → Event Output
-```
+1. **DSL Parsing** (`dsl.rs:parse_query`)
+   - Parses query string into `Expr` structure
+   - Extracts kind (call/import/def) and predicates
+   - Compiles regex patterns from predicate values
 
-### DSL Syntax
+2. **File Discovery** (`main.rs`)
+   - Walks repository using `ignore` crate (respects `.gitignore`)
+   - Filters files by extension using `LANG_BY_EXT` map
+   - Applies optional language filter from `--lang` flag
+   - Sorts files for deterministic output
 
-Queries follow the pattern: `kind(predicate=regex, ...)`
+3. **Parallel Processing** (`main.rs` + `processor.rs`)
+   - Processes files in parallel using Rayon
+   - For each file:
+     - Reads and validates content (skips binary files)
+     - Parses with Tree-sitter
+     - Executes compiled queries
+     - Applies filters and extracts results
 
-**Examples**:
-- `call(callee=/^axios\.(get|post)$/)`
-- `import(module=/^requests$/)`
-- `def(name=/^verifyJwt$/)`
-- `call(callee=/foo/, arg=/bar/)` (multiple predicates)
+4. **Query Compilation** (`languages/*.rs`)
+   - Adapter translates DSL `Expr` into Tree-sitter query strings
+   - Queries capture relevant nodes with named captures (e.g., `@callee_id`, `@prop`)
+   - Returns compiled `tree_sitter::Query` objects
 
-### Predicate Filtering
+5. **Match Filtering** (`processor.rs:apply_predicates`)
+   - Extracts capture bundle from Tree-sitter matches
+   - Applies adapter-specific post-capture filters
+   - Applies DSL predicate filters (regex matching)
+   - Only matching results proceed to output
 
-The system applies two layers of filtering:
+6. **Result Generation**
+   - Extracts position information (line numbers)
+   - Generates chunk IDs for deduplication
+   - Extracts code excerpts with context lines
+   - Builds structured JSON capture metadata
+   - Emits `Event::Match` objects
 
-1. **Tree-sitter Query**: Initial structural matching
-2. **Predicate Filter**: Regex validation against captured text
+### Predicate Matching Strategy
 
-In `processor.rs:apply_predicates()`, each predicate is matched against the corresponding capture:
+The system uses a two-stage filtering approach:
 
-- `Pred::Callee` → checks `callee_id` or `prop` captures
-- `Pred::Name` → checks `name` capture
-- `Pred::Module` → checks `module` capture
-- `Pred::Prop` → checks `prop` capture
+**Stage 1: Tree-sitter Queries**
+- Broad structural matching via Tree-sitter patterns
+- Captures all potentially relevant nodes
+- Language-specific patterns handle syntax variations
 
-All predicates must match (AND logic) for a result to be included.
-
-### Language-Specific Query Compilation
-
-Each adapter defines Tree-sitter queries for the three search kinds. For example, JavaScript call queries match both simple calls (`foo()`) and member expressions (`obj.prop()`):
-
-```javascript
-// Matches: foo()
-(call_expression
-  function: (identifier) @callee_id
-) @call
-
-// Matches: obj.prop()
-(call_expression
-  function: (member_expression
-    object: (_) @obj
-    property: (property_identifier) @prop
-  )
-) @call
-```
+**Stage 2: Predicate Filtering** (`processor.rs:apply_predicates`)
+- Applies regex predicates from DSL
+- Maps predicates to capture bundle fields
+- Special handling for `Callee` (checks both `callee_id` and `prop`)
+- All predicates must match (AND logic)
 
 ## Important Functions/Classes
 
-### `dsl::parse_query`
+### `parse_query(input: &str) -> Result<Expr>` (`dsl.rs:69`)
 
-**Location**: `crates/ast-find/src/dsl.rs:56`
+Parses DSL query strings into structured expressions.
 
-Parses DSL query strings into `Expr` trees. Handles regex delimiter escaping in comma-separated predicates via `split_predicates()`.
+**Algorithm:**
+1. Extract kind from prefix (before `(`)
+2. Parse predicates between parentheses
+3. Split predicates by commas (respecting regex delimiters with `/`)
+4. For each predicate:
+   - Split on `=` to get field and value
+   - Extract regex pattern from `/pattern/` syntax
+   - Compile regex and create appropriate `Pred` variant
+5. Return `Expr::Node` with kind and predicates
 
-**Error Cases**:
-- Unknown kind names
-- Missing closing parenthesis
-- Invalid regex patterns
-- Unknown predicate fields
+**Error Handling:**
+- Unknown kinds → bail with descriptive error
+- Missing closing `)` → bail
+- Invalid regex → bubble up regex error
+- Non-regex values → require `/pattern/` format
 
-### `processor::process_file`
+### `LangAdapter::compile(&self, expr: &Expr) -> Result<Vec<Query>>` (`adapter.rs:12`)
 
-**Location**: `crates/ast-find/src/processor.rs:11`
+Translates DSL expressions into Tree-sitter queries. Each language adapter implements this differently based on AST structure.
 
-Core processing function that coordinates parsing, matching, and result extraction.
+**Example (JavaScript Call):**
+```rust
+Kind::Call => r#"
+  (call_expression
+    function: (identifier) @callee_id
+  ) @call
+  
+  (call_expression
+    function: (member_expression
+      object: (_) @obj
+      property: (property_identifier) @prop
+    )
+  ) @call
+"#
+```
 
-**Returns**: `Vec<Event>` containing matches or errors
+The query matches both direct calls (`foo()`) and member calls (`obj.method()`), capturing different node types with distinct capture names.
 
-**Event Structure**:
-```json
-{
-  "lang": "python",
-  "path": "src/api.py",
-  "start_line": 42,
-  "end_line": 44,
-  "chunk_id": "src/api.py:42-44",
-  "score": 1.0,
-  "excerpt": "...",
-  "capture": {
-    "callee": "requests.get",
-    "object": "requests",
-    "attr": "get",
-    "module": null,
-    "name": null
-  }
+### `process_file()` (`processor.rs:11`)
+
+Main processing pipeline with error resilience and context extraction.
+
+**Key Steps:**
+1. Read file and check if binary (fast binary detection)
+2. Parse with Tree-sitter (fails gracefully on parse errors)
+3. Compile queries via adapter
+4. Execute queries with `QueryCursor`
+5. For each match:
+   - Build capture bundle from named captures
+   - Apply adapter post-filter (optional hook)
+   - Apply DSL predicate filters
+   - Extract position and excerpt
+   - Generate `Event::Match`
+
+**Output Format:**
+```rust
+Event::Match {
+    lang: Some("javascript"),
+    path: "src/api.js",
+    start_line: 42,
+    end_line: 44,
+    chunk_id: "src/api.js:42-44",
+    score: 1.0,
+    excerpt: "...\n  axios.get('/users')\n...",
+    capture: {
+        "callee": "get",
+        "object": "axios",
+        "module": null,
+        // ...
+    }
 }
 ```
 
-### `processor::apply_predicates`
+### `apply_predicates(preds: &[Pred], bundle: &CaptureBundle) -> bool` (`processor.rs:68`)
 
-**Location**: `crates/ast-find/src/processor.rs:67`
+Implements AND-logic predicate filtering with special handling for different predicate types.
 
-Validates DSL predicates against Tree-sitter captures. Currently, `Pred::Arg` always returns `true` (not implemented).
+**Matching Logic:**
+- `Pred::Callee`: Checks `callee_id` OR `prop` (handles both call styles)
+- `Pred::Name`: Checks `name` field
+- `Pred::Module`: Checks `module` field
+- `Pred::Prop`: Checks `prop` field
+- `Pred::Arg`: Currently always returns `true` (TODO)
 
-### `LangAdapter::compile`
+Returns `false` on first non-match (short-circuit evaluation).
 
-**Location**: Implemented in each language adapter
+### `split_predicates(s: &str) -> Vec<String>` (`dsl.rs:112`)
 
-Translates abstract DSL expressions into concrete Tree-sitter queries. Critical for language-specific syntax handling.
+Tokenizes predicate strings while respecting regex delimiters.
 
-**C# Example**: Handles multiple invocation patterns including generics and null-conditional operators (`obj?.Method()`).
+**Algorithm:**
+- Track `in_regex` state based on `/` characters
+- Only split on `,` when not inside regex
+- Handles nested patterns like `call(callee=/foo,bar/, arg=/baz/)`
 
 ## Developer Notes
 
-### Adding New Languages
+### Language Adapter Implementation
 
-1. Create adapter in `languages/` implementing `LangAdapter`
-2. Add language to `LangId` enum
-3. Map file extensions in `LANG_BY_EXT`
-4. Update `get_adapter()` match expression
-5. Add language identifier to `parse_lang_list()`
+When adding a new language adapter:
 
-### Extending the DSL
+1. **Create adapter struct** in `languages/your_lang.rs`
+2. **Implement `LangAdapter`:**
+   - `name()`: Return language identifier
+   - `language()`: Return Tree-sitter language object
+   - `compile()`: Map each `Kind` to Tree-sitter query patterns
+3. **Register in `languages/mod.rs`:**
+   - Add `LangId` enum variant
+   - Add extension mappings to `LANG_BY_EXT`
+   - Add case in `get_adapter()`
+   - Add alias in `parse_lang_list()`
 
-**Current Limitation**: Only `Expr::Node` is implemented. Future extensions (noted in code):
-- Logical combinators: `Or`, `And`, `Not`
-- More complex query composition
+**Critical:** Ensure capture names match those expected by `processor.rs:apply_predicates()`:
+- Calls: `@callee_id`, `@prop`, `@obj`
+- Imports: `@module`
+- Definitions: `@name`
 
-**Adding New Predicates**:
-1. Add variant to `Pred` enum in `dsl.rs`
-2. Update `parse_query()` to recognize new field name
-3. Implement matching logic in `processor::apply_predicates()`
-4. Update language adapters to capture required data
+### Predicate Field Mapping
 
-### Performance Considerations
+The system maps DSL predicates to capture bundle fields:
 
-- Files are processed in parallel using Rayon
-- Binary files are detected and skipped early (`is_probably_binary()`)
-- Results are collected in a `BTreeMap` for deterministic ordering
-- `max_results` limit prevents unbounded memory growth
-
-### Deterministic Output
-
-The system enforces determinism for testing:
-- Files sorted by path before processing
-- Results keyed by `(path, start_line)` in `BTreeMap`
-- Environment variables set: `NO_COLOR=1`, `TZ=UTC`
+| DSL Predicate | Bundle Fields Checked | Used For |
+|--------------|----------------------|----------|
+| `callee=`    | `callee_id`, `prop`  | Function/method calls |
+| `name=`      | `name`               | Definitions |
+| `module=`    | `module`             | Import statements |
+| `prop=`      | `prop`               | Member expressions |
+| `arg=`       | (not implemented)    | Function arguments |
 
 ### Gotchas
 
-1. **Regex Delimiters**: Predicates must use `/pattern/` syntax, not bare strings
-2. **Capture Naming**: Language adapters must use specific capture names (`callee_id`, `prop`, `attr`, `module`, `name`) for predicate filtering to work
-3. **Argument Matching**: `Pred::Arg` is not yet implemented (always passes)
-4. **Post-Capture Filter**: The `post_capture_filter()` hook exists but defaults to `true`—useful for language-specific validation logic
+**Binary File Detection:** Uses heuristic in `is_probably_binary()` (from `agent_tools_common`). May occasionally skip valid text files with unusual byte patterns.
+
+**Regex Escaping:** DSL patterns are passed directly to Rust's `regex` crate. Remember to escape special regex characters (`.` → `\.`, ` → `\).
+
+**Result Ordering:** Results are deterministic when using `--max-results`, sorted by `(path, start_line)`. Without limit, order depends on Rayon's parallel execution.
+
+**Context Lines:** The `--context` flag affects excerpt size but not matching logic. Large context values can bloat output.
+
+**Argument Matching:** The `Pred::Arg` variant exists but is not yet implemented. It always returns `true` in `apply_predicates()`.
+
+### Performance Considerations
+
+- **Parallel Processing:** Uses Rayon for parallelism. CPU-bound workload scales well with cores.
+- **Early Exit:** `max_results` stops processing when limit is reached (per-file granularity).
+- **Shared State:** Results use `Arc<Mutex<BTreeMap>>` for thread-safe collection. BTreeMap ensures deterministic ordering.
+- **Binary Skip:** Fast binary detection avoids parsing large binary assets.
 
 ## Usage Examples
 
-### Basic Call Search
+### Finding Specific API Calls
 
 Search for Axios HTTP calls:
-
 ```bash
-ast-find \
-  --within ./src \
-  --lang js,ts \
-  --query 'call(callee=/^axios\.(get|post)$/)'
+ast-find --within ./src --lang js,ts \
+  --query "call(callee=/^axios\.(get|post)$/)" \
+  --context 3
 ```
 
-### Import Detection
+### Finding Import Statements
 
-Find all requests module imports in Python:
-
+Find all requests library imports in Python:
 ```bash
-ast-find \
-  --within . \
-  --lang py \
-  --query 'import(module=/^requests$/)'
+ast-find --within . --lang py \
+  --query "import(module=/^requests$/)"
 ```
 
-### Function Definition Search
+### Finding Function Definitions
 
-Locate JWT verification functions:
-
+Find JWT verification functions:
 ```bash
-ast-find \
-  --within ./auth \
-  --query 'def(name=/^verifyJwt$/)'
+ast-find --within ./auth --lang py,js,ts,cs \
+  --query "def(name=/^verifyJwt$/)" \
+  --max-results 100
 ```
 
 ### Multiple Predicates
 
-Search with multiple constraints:
-
+Find specific method calls on specific objects:
 ```bash
-ast-find \
-  --query 'call(callee=/^fetch$/, arg=/api\//)'
+ast-find --query "call(callee=/^send$/, prop=/^emailClient$/)"
 ```
 
-### Context and Limits
+### Output Processing
 
-Control output verbosity and size:
-
+Results are NDJSON (newline-delimited JSON). Process with `jq`:
 ```bash
-ast-find \
-  --query 'call(callee=/^console\.log$/)' \
-  --context 5 \
-  --max-results 100
+ast-find --query "call(callee=/^fetch$/)" | \
+  jq -r 'select(.event == "match") | "\(.path):\(.start_line)"'
 ```
