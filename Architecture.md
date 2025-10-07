@@ -2,42 +2,49 @@
 
 ## Summary
 
-The `agent_tools` repository implements a modular CLI toolkit designed for AI agent workflows, consisting of two specialized tools: `ast-find` for structure-aware code search using Tree-sitter AST parsing, and `web-get` for web content extraction and Markdown conversion. The architecture follows a Rust workspace pattern with shared common utilities and independent binary crates, emphasizing deterministic output, parallel processing, and NDJSON-based data interchange.
+The agent_tools repository implements a modular, CLI-first toolkit for AI agent workflows using Rust's Cargo workspace architecture. It delivers two specialized tools—structure-aware code search and web content extraction—that emit deterministic NDJSON output for reliable pipeline integration.
 
 ## Architectural Pattern
 
-- **Style**: Modular monorepo with independent CLI binaries sharing common infrastructure
-- **Key Technologies**: Rust (2021 edition), Tree-sitter (AST parsing), Tokio (async runtime), Rayon (parallel processing), Reqwest (HTTP client), Scraper/Ammonia (HTML processing), BLAKE3 (content hashing), Clap (CLI framework)
+- **Style**: Modular workspace with isolated crates, parallel processing pipeline architecture
+- **Key Technologies**: Rust 2021, Tree-sitter (AST parsing), Tokio (async runtime), Reqwest (HTTP), Rayon (parallelism), Scraper (HTML parsing)
 
 ## Key Directories
 
-- `crates/ast-find/`: Tree-sitter based code search engine with DSL parser, language adapters (JavaScript/TypeScript/Python/C#), and parallel file processing
-- `crates/web-get/`: Async web content fetcher with HTML extraction, charset detection, sanitization, and Markdown conversion
-- `crates/common/`: Shared utilities including NDJSON event types, content hashing, line indexing, and binary file detection
-- `crates/ast-find/src/languages/`: Language-specific Tree-sitter adapters implementing query compilation and capture filtering
-- `Makefile` & `install.sh`: Build automation and system-wide installation scripts targeting `/usr/local/bin`
+- `crates/ast-find/`: Tree-sitter based code search tool with DSL query parser and language adapters for JS/TS/Python/C#
+- `crates/web-get/`: Async web content fetcher with HTML extraction, sanitization, and Markdown conversion
+- `crates/common/`: Shared event types, NDJSON serialization utilities, line indexing, and content hashing
+- `crates/ast-find/src/languages/`: Language-specific Tree-sitter adapters implementing query compilation and AST traversal
+- `crates/web-get/src/`: Modular fetch/extract/convert pipeline for web content processing
+- `install.sh`, `Makefile`: Build automation and installation tooling for production deployment
 
 ## Architectural Areas
 
-- **DSL Query System** — Custom query language (`call()`, `import()`, `def()`) with regex predicates, parsed into Tree-sitter queries for structure-aware pattern matching across codebases
-- **Language Adapters** — Trait-based abstraction layer translating DSL expressions into language-specific Tree-sitter queries, with support for JavaScript, TypeScript, Python, and C#
-- **Parallel Processing Pipeline** — Rayon-powered parallel file processing with deterministic result ordering via BTreeMap, respecting `.gitignore` rules and enforcing configurable result limits
-- **Web Content Extraction** — Async HTTP client with bounded concurrency, readability-based content extraction, CSS selector support, charset auto-detection, and HTML-to-Markdown conversion
-- **Deterministic Output** — NDJSON event stream format with stable chunk IDs (BLAKE3 hashes), UTC timestamps, sorted results, and NO_COLOR environment for reproducible AI agent integration
+- **DSL & Query System** — A simple regex-based query language (`dsl.rs`) parses patterns like `call(prop=/get/)` and compiles them to Tree-sitter queries via language adapters, enabling structure-aware code search without regex brittleness.
+
+- **Language Adaptation Layer** — The `LangAdapter` trait (`adapter.rs`) abstracts language-specific AST query generation, with implementations for JavaScript, TypeScript, Python, and C# that translate DSL expressions into Tree-sitter query strings.
+
+- **Parallel File Processing** — ast-find uses Rayon for parallel file traversal and processing, collecting results in a synchronized BTreeMap to ensure deterministic, sorted output regardless of processing order.
+
+- **HTTP Fetch Pipeline** — web-get implements a bounded-concurrency async pipeline using Tokio and FuturesUnordered, enforcing size/timeout limits and handling charset detection via chardetng for robust content retrieval.
+
+- **Content Extraction & Conversion** — A three-stage pipeline (fetch → extract → convert) processes web pages: HTML extraction uses CSS selectors or readability heuristics, sanitization via ammonia removes unsafe content, and html2md produces clean Markdown.
+
+- **Shared Event System** — A unified NDJSON event enum in `common` provides consistent output formats across tools, with discriminated types for matches, documents, errors, and summaries enabling downstream pipeline composition.
 
 ## Component Interactions
 
-- `ast-find` walks directory trees using `ignore` crate (git-aware), filters files by extension/language, then spawns parallel workers (Rayon) to parse files with Tree-sitter and match DSL queries via language adapters
-- `web-get` accepts URLs via CLI args or stdin, spawns async tasks (Tokio) with bounded concurrency (FuturesUnordered), fetches HTML, extracts content via CSS selectors or heuristics, sanitizes with Ammonia, and converts to Markdown
-- Both tools serialize results through `agent-tools-common::Event` enum into NDJSON format, writing to stdout for pipeline composition
-- Language adapters in `ast-find` bridge the DSL IR to Tree-sitter query strings, post-filter captures, and extract semantic information (callee, module, name fields)
-- Common utilities provide shared functionality: BLAKE3-based chunk IDs for content addressing, line indexing for context extraction, and binary file detection
+- Language adapters receive DSL expressions from the CLI orchestrator and compile them into Tree-sitter queries, then filter AST captures using predicate matching
+- File processors coordinate between adapters and the common utilities (line indexing, chunk ID generation, excerpt extraction) to produce match events
+- Web-get modules form a pipeline: `fetch.rs` retrieves content with limits, `extract.rs` isolates main content using selectors or heuristics, `convert.rs` sanitizes and transforms to Markdown
+- Both tools stream NDJSON events to stdout via the shared `write_ndjson` utility, enabling pipeline chaining with tools like `jq` for filtering and transformation
+- Git-aware file walking (via the `ignore` crate) ensures ast-find respects `.gitignore` patterns and skips binary files automatically
 
 ## Data Flow
 
-- **ast-find**: Directory entries → Language filtering → Parallel Tree-sitter parsing → DSL query matching → Capture extraction → Context slicing → NDJSON serialization → Stdout
-- **web-get**: URL queue → Async HTTP fetch (with redirects/timeouts/size limits) → Charset detection → HTML parsing → Content extraction (CSS selector or heuristic) → Sanitization → Markdown conversion → Link extraction → BLAKE3 hashing → NDJSON serialization → Stdout
-- External dependencies: Git repositories via `.gitignore` integration, Tree-sitter grammars (compile-time), HTTP services, no persistent storage (stateless design)
+- **ast-find**: Directory traversal → Language filtering → Parallel file parse (Tree-sitter) → Query execution → Predicate filtering → Excerpt extraction with context → NDJSON event emission (sorted by path/line)
+- **web-get**: URL input (args/stdin) → Async HTTP fetch with size/timeout limits → Charset detection & UTF-8 decoding → HTML content extraction (selector/heuristic) → HTML sanitization (ammonia) → Markdown conversion (html2md) → Link extraction → NDJSON document emission
+- Deterministic content addressing via BLAKE3 hashing ensures stable chunk IDs for ast-find matches and document hashes for web-get, enabling caching and deduplication
 
 ## Diagram
 
@@ -45,22 +52,24 @@ The `agent_tools` repository implements a modular CLI toolkit designed for AI ag
 
 ```mermaid
 graph TD
-    CLI[CLI Args/Stdin] --> AST[ast-find CLI]
-    CLI --> WEB[web-get CLI]
+    CLI[CLI Args/Stdin] --> AF[ast-find main]
+    CLI --> WG[web-get main]
     
-    AST --> DSL[DSL Parser]
-    DSL --> ADAPT[Language Adapters]
-    ADAPT --> TS[Tree-sitter Engine]
-    TS --> PROC[Parallel File Processor]
-    PROC --> COMMON[Common: NDJSON Events]
+    AF --> DSL[DSL Parser]
+    DSL --> LA[Language Adapters]
+    LA --> TS[Tree-sitter Queries]
+    TS --> PP[Parallel Processor]
+    PP --> COM[Common Events]
     
-    WEB --> FETCH[HTTP Fetcher]
-    FETCH --> EXTRACT[Content Extractor]
-    EXTRACT --> CONVERT[Markdown Converter]
-    CONVERT --> COMMON
+    WG --> FP[Fetch Pipeline]
+    FP --> EX[Extract HTML]
+    EX --> CV[Convert to MD]
+    CV --> COM
     
-    COMMON --> OUT[Stdout NDJSON]
+    COM --> OUT[NDJSON stdout]
     
-    REPO[(Git Repos)] --> AST
-    WWW[(Web Services)] --> WEB
+    LA -.uses.-> LI[Line Index]
+    PP -.uses.-> LI
+    EX -.uses.-> SC[Scraper/CSS]
+    CV -.uses.-> AM[Ammonia/html2md]
 ```
