@@ -1,5 +1,1 @@
 * [[Home]]
-* [[Architecture]]
-* [[DSL Query System]]
-* [[Language Adapters]]
-* [[Web Content Extraction]]
