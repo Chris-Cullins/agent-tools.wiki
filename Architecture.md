@@ -2,49 +2,43 @@
 
 ## Summary
 
-The agent_tools repository implements a modular, CLI-first toolkit for AI agent workflows using Rust's Cargo workspace architecture. It delivers two specialized tools—structure-aware code search and web content extraction—that emit deterministic NDJSON output for reliable pipeline integration.
+This repository implements a polyglot toolset using a Rust-based monorepo structure with multiple specialized utilities and a TypeScript SDK. The architecture follows a modular, plugin-based design where independent crates provide distinct capabilities (AST analysis, web content extraction) that can be composed together or used standalone. The system is designed for extensibility across multiple programming languages and integration into AI agent workflows.
 
 ## Architectural Pattern
 
-- **Style**: Modular workspace with isolated crates, parallel processing pipeline architecture
-- **Key Technologies**: Rust 2021, Tree-sitter (AST parsing), Tokio (async runtime), Reqwest (HTTP), Rayon (parallelism), Scraper (HTML parsing)
+- **Style**: Modular monorepo with independent, composable utilities
+- **Key Technologies**: Rust (core tools), Cargo workspace, TypeScript/Node.js (SDK), tree-sitter (AST parsing), HTML/Markdown conversion, MCP (Model Context Protocol)
 
 ## Key Directories
 
-- `crates/ast-find/`: Tree-sitter based code search tool with DSL query parser and language adapters for JS/TS/Python/C#
-- `crates/web-get/`: Async web content fetcher with HTML extraction, sanitization, and Markdown conversion
-- `crates/common/`: Shared event types, NDJSON serialization utilities, line indexing, and content hashing
-- `crates/ast-find/src/languages/`: Language-specific Tree-sitter adapters implementing query compilation and AST traversal
-- `crates/web-get/src/`: Modular fetch/extract/convert pipeline for web content processing
-- `install.sh`, `Makefile`: Build automation and installation tooling for production deployment
+- `crates/ast-find/`: Multi-language AST querying tool with DSL-based code search across 7+ programming languages
+- `crates/web-get/`: Web content fetching and conversion utility that transforms HTML to Markdown with metadata extraction
+- `crates/common/`: Shared library code and utilities used across multiple crates
+- `sdk/`: TypeScript/Node.js SDK providing programmatic access to the Rust tools for agent integration
+- `crates/ast-find/src/languages/`: Language-specific adapters for Python, JavaScript, Rust, Go, Java, C#, and more
+- `sdk/src/`: TypeScript entry point and type definitions for the agent tools SDK
 
 ## Architectural Areas
 
-- **DSL & Query System** — A simple regex-based query language (`dsl.rs`) parses patterns like `call(prop=/get/)` and compiles them to Tree-sitter queries via language adapters, enabling structure-aware code search without regex brittleness.
-
-- **Language Adaptation Layer** — The `LangAdapter` trait (`adapter.rs`) abstracts language-specific AST query generation, with implementations for JavaScript, TypeScript, Python, and C# that translate DSL expressions into Tree-sitter query strings.
-
-- **Parallel File Processing** — ast-find uses Rayon for parallel file traversal and processing, collecting results in a synchronized BTreeMap to ensure deterministic, sorted output regardless of processing order.
-
-- **HTTP Fetch Pipeline** — web-get implements a bounded-concurrency async pipeline using Tokio and FuturesUnordered, enforcing size/timeout limits and handling charset detection via chardetng for robust content retrieval.
-
-- **Content Extraction & Conversion** — A three-stage pipeline (fetch → extract → convert) processes web pages: HTML extraction uses CSS selectors or readability heuristics, sanitization via ammonia removes unsafe content, and html2md produces clean Markdown.
-
-- **Shared Event System** — A unified NDJSON event enum in `common` provides consistent output formats across tools, with discriminated types for matches, documents, errors, and summaries enabling downstream pipeline composition.
+- **AST Analysis Engine** — Provides syntax-aware code search using tree-sitter parsers with a custom DSL (adapter, processor, language modules) for querying code structure across multiple programming languages without regex fragility.
+- **Web Content Pipeline** — Handles HTTP fetching, HTML parsing, Markdown conversion, and metadata extraction to make web content accessible to AI agents and tools in a structured format.
+- **Language Adapters** — Modular per-language implementations (JavaScript, Python, Rust, Go, Java, C#) that map the common query DSL to language-specific AST node types and patterns.
+- **SDK Integration Layer** — TypeScript wrapper that exposes Rust tool functionality as callable functions for AI agents, providing type-safe interfaces and error handling for agent workflows.
 
 ## Component Interactions
 
-- Language adapters receive DSL expressions from the CLI orchestrator and compile them into Tree-sitter queries, then filter AST captures using predicate matching
-- File processors coordinate between adapters and the common utilities (line indexing, chunk ID generation, excerpt extraction) to produce match events
-- Web-get modules form a pipeline: `fetch.rs` retrieves content with limits, `extract.rs` isolates main content using selectors or heuristics, `convert.rs` sanitizes and transforms to Markdown
-- Both tools stream NDJSON events to stdout via the shared `write_ndjson` utility, enabling pipeline chaining with tools like `jq` for filtering and transformation
-- Git-aware file walking (via the `ignore` crate) ensures ast-find respects `.gitignore` patterns and skips binary files automatically
+- The `ast-find` crate loads language-specific parsers dynamically through the adapter layer, processes queries via the DSL interpreter, and delegates to language modules for concrete syntax tree traversal
+- `web-get` operates independently, accepting URLs and returning transformed content without coupling to other components
+- The TypeScript SDK invokes compiled Rust binaries as subprocesses, parsing structured output (JSON/text) to provide seamless cross-language interoperability
+- The `common` crate provides shared utilities and types that reduce duplication across `ast-find` and `web-get`
+- Language modules in `ast-find/src/languages/` implement a common trait/interface, allowing the processor to treat all languages uniformly while delegating specifics to specialized handlers
 
 ## Data Flow
 
-- **ast-find**: Directory traversal → Language filtering → Parallel file parse (Tree-sitter) → Query execution → Predicate filtering → Excerpt extraction with context → NDJSON event emission (sorted by path/line)
-- **web-get**: URL input (args/stdin) → Async HTTP fetch with size/timeout limits → Charset detection & UTF-8 decoding → HTML content extraction (selector/heuristic) → HTML sanitization (ammonia) → Markdown conversion (html2md) → Link extraction → NDJSON document emission
-- Deterministic content addressing via BLAKE3 hashing ensures stable chunk IDs for ast-find matches and document hashes for web-get, enabling caching and deduplication
+- **AST Query Flow**: Source code files → tree-sitter parser → language-specific adapter → DSL query processor → filtered AST nodes → formatted output
+- **Web Fetch Flow**: URL input → HTTP fetch → HTML extraction → Markdown conversion → metadata enrichment → structured response
+- **SDK Integration**: Agent request → TypeScript SDK → Rust CLI invocation (subprocess) → parsed result → typed response to agent
+- External dependencies include tree-sitter grammar repositories (for parsing) and HTTP content sources (for web-get); no persistent storage or databases are used
 
 ## Diagram
 
@@ -52,24 +46,17 @@ The agent_tools repository implements a modular, CLI-first toolkit for AI agent 
 
 ```mermaid
 graph TD
-    CLI[CLI Args/Stdin] --> AF[ast-find main]
-    CLI --> WG[web-get main]
-    
-    AF --> DSL[DSL Parser]
-    DSL --> LA[Language Adapters]
-    LA --> TS[Tree-sitter Queries]
-    TS --> PP[Parallel Processor]
-    PP --> COM[Common Events]
-    
-    WG --> FP[Fetch Pipeline]
-    FP --> EX[Extract HTML]
-    EX --> CV[Convert to MD]
-    CV --> COM
-    
-    COM --> OUT[NDJSON stdout]
-    
-    LA -.uses.-> LI[Line Index]
-    PP -.uses.-> LI
-    EX -.uses.-> SC[Scraper/CSS]
-    CV -.uses.-> AM[Ammonia/html2md]
+    SDK[TypeScript SDK] --> AST[ast-find CLI]
+    SDK --> WEB[web-get CLI]
+    AST --> ADP[Language Adapters]
+    ADP --> PY[Python Parser]
+    ADP --> JS[JavaScript Parser]
+    ADP --> RS[Rust Parser]
+    ADP --> GO[Go Parser]
+    WEB --> FETCH[HTTP Fetcher]
+    WEB --> CONV[HTML→Markdown]
+    AST --> CMN[common lib]
+    WEB --> CMN
+    AGENT[AI Agent] --> SDK
+    FETCH --> EXT[External Web]
 ```
