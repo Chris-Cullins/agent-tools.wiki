@@ -1,4 +1,5 @@
 * [[Home]]
 * [[Architecture]]
 * [[AST Analysis Engine]]
+* [[Language Adapters]]
 * [[Web Content Pipeline]]
