@@ -2,37 +2,37 @@
 
 ## Project Snapshot
 
-**agent_tools** is a Rust-based toolkit providing two production-ready CLI utilities designed specifically for AI agent workflows: **ast-find** for structure-aware code search and **web-get** for web content extraction. Built with deterministic output and NDJSON formatting, these tools enable reliable parsing in automated pipelines for tasks like code analysis, documentation retrieval, and dependency auditing.
+Agent Tools is a Rust-based toolkit providing structure-aware code search and web content extraction optimized for AI agent workflows. The project consists of two CLI tools—`ast-find` for Tree-sitter powered AST queries and `web-get` for fetching and converting web pages to clean Markdown—designed to emit deterministic NDJSON output for reliable parsing in automated pipelines.
 
 ## Key Features
 
-- **Tree-sitter powered code search** with DSL syntax for finding function calls, imports, and definitions across JavaScript, TypeScript, Python, and C#
-- **Content-aware web extraction** that converts HTML to clean Markdown using readability-based heuristics and CSS selectors
-- **Deterministic NDJSON output** for reliable parsing in agent workflows, with stable chunk IDs and content hashing
-- **Performance optimizations** including parallel file processing with rayon, git-aware file walking, and bounded concurrency for batch operations
-- **Agent-first design principles** with hard limits on size/timeout, NO_COLOR support, UTC timestamps, and sorted results
+- **AST-Based Code Search**: Query codebases using semantic patterns (function calls, imports, definitions) instead of fragile regex, with support for JavaScript, TypeScript, Python, C#, Rust, Go, and Java
+- **Web Content Extraction**: Fetch URLs and convert HTML to clean Markdown using readability heuristics and CSS selectors, with automatic charset detection and sanitization
+- **Agent-First Design**: Deterministic NDJSON output, stable chunk IDs for content addressing, git-aware file walking, and hard limits on size/timeout/results
+- **High Performance**: Parallel file processing with Rayon, bounded concurrency for batch fetching, and automatic binary file skipping
+- **Claude Agent SDK Integration**: Ready-to-use MCP server implementation in the TypeScript SDK for seamless integration with the Claude Agent SDK
 
 ## Architecture Highlights
 
-- **Cargo workspace structure** with three crates: `ast-find` for AST-based code search, `web-get` for web content extraction, and `common` for shared utilities (NDJSON events, line indexing, helpers)
-- **Modular language adapters** using Tree-sitter grammars with a trait-based system for extending support to additional programming languages
-- **Parallel processing pipelines** leveraging rayon for file processing and tokio async runtime for concurrent HTTP requests with configurable limits
+- **Cargo Workspace Structure**: Three Rust crates (`ast-find`, `web-get`, `common`) sharing utilities for NDJSON events, line indexing, and error handling
+- **Tree-sitter Language Adapters**: Pluggable architecture for adding language support with dedicated adapters for call/import/definition extraction per language
+- **Query DSL**: Simple pattern-matching language with regex predicates and boolean combinators (and, or, not) for composing complex searches
 
 ## Important Directories
 
-- `crates/ast-find/` — Tree-sitter based code search tool with DSL parser, language adapters, and parallel file processor
-- `crates/web-get/` — Async web content extractor with HTTP fetching, readability-based extraction, and HTML-to-Markdown conversion
-- `crates/common/` — Shared library containing NDJSON event types, LineIndex utilities, and common helpers
-- `crates/ast-find/src/languages/` — Language-specific adapters for JavaScript, TypeScript, Python, and C# with Tree-sitter query implementations
-- `crates/ast-find/src/dsl.rs` — Query DSL parser supporting call, import, and definition patterns with regex predicates
-- `crates/web-get/src/` — Web extraction modules for fetching (fetch.rs), content extraction (extract.rs), and Markdown conversion (convert.rs)
+- `crates/ast-find/`: Tree-sitter based code search tool with language adapters, DSL parser, and file processor
+- `crates/web-get/`: Web content extraction tool with HTTP fetching, readability-lite extraction, and HTML-to-Markdown conversion
+- `crates/common/`: Shared utilities including NDJSON event types, line indexing, and helper functions
+- `sdk/`: TypeScript SDK providing Claude Agent SDK MCP server integration for both tools
+- `crates/ast-find/src/languages/`: Language-specific adapters implementing Tree-sitter queries for JavaScript, TypeScript, Python, C#, Rust, Go, and Java
 
 ## Getting Started
 
 ### Prerequisites
 
-- Rust 1.70+ with cargo
-- Linux, macOS, or Windows with bash (for install script)
+- Rust toolchain (1.70+) and Cargo
+- Node.js and npm (for SDK integration)
+- Git (for repository cloning and .gitignore-aware file walking)
 
 ### Setup
 
@@ -42,26 +42,31 @@
    cd agent-tools
    ```
 
-2. Build and install using the bundled installer:
+2. Build and install the CLI tools:
    ```bash
    ./install.sh
-   # Or specify custom install location:
-   # ./install.sh --prefix ~/.local
    ```
+   Or build manually with `cargo build --release` and copy binaries from `target/release/`
 
-3. Alternatively, build manually:
+3. Verify installation:
    ```bash
-   cargo build --release
-   # Binaries located at: target/release/ast-find and target/release/web-get
+   ast-find --version
+   web-get --version
    ```
 
-4. Run tests and verify installation:
+4. Run tests:
    ```bash
    make test
-   ast-find --help
-   web-get --help
+   ```
+
+5. (Optional) Install the TypeScript SDK:
+   ```bash
+   cd sdk
+   npm install && npm run build
    ```
 
 ## Documentation Links
 
-- [AGENTS.md](AGENTS.md) — Complete usage guide for AI agents including DSL syntax, output formats, and workflow examples
+- [AGENTS.md](AGENTS.md) – Complete usage guide for AI agents including query DSL reference, output formats, and workflow examples
+- [README.md](README.md) – Quick start guide with installation instructions and feature overview
+- [sdk/README.md](sdk/README.md) – Claude Agent SDK integration guide with TypeScript examples and MCP server usage
