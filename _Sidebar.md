@@ -2,4 +2,5 @@
 * [[Architecture]]
 * [[AST Analysis Engine]]
 * [[Language Adapters]]
+* [[SDK Integration Layer]]
 * [[Web Content Pipeline]]
